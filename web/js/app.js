@@ -8,12 +8,14 @@ import { setPhase, renderSide, renderStatus, renderChips, renderApproval } from 
 import { renderPlanSheet, applyFontScale } from "./panels.js";
 import { renderPlates, uploadAttachment } from "./attachments.js";
 import { hidePalette } from "./composer.js";
+import { sync as syncViewport } from "./layout.js";
+import { capability, describe, alertHistory } from "./notify.js";
 
 let renderPending = false;
 function renderAll() {
   if (renderPending) return;
   renderPending = true;
-  requestAnimationFrame(() => {
+  const render = () => {
     renderPending = false;
     try {
       renderSide(); renderChat(); renderStatus(); renderChips(); renderApproval(); renderPlanSheet();
@@ -25,7 +27,10 @@ function renderAll() {
       $("toasts").appendChild(el);
       setTimeout(() => el.remove(), 8000);
     }
-  });
+  };
+  // hidden tabs use timers for rendering; alerts run directly on protocol updates
+  if (document.hidden) setTimeout(render, 0);
+  else requestAnimationFrame(render);
 }
 
 events.addEventListener("render", renderAll);
@@ -83,6 +88,11 @@ const debugHandle = {
     Date.now = () => now;
     try { return relTime(ts); } finally { Date.now = real; }
   },
+  // Layout and attention probes for the e2e driver.
+  layoutSync: () => syncViewport(),
+  notifyCapability: () => capability(),
+  notifyState: () => describe(),
+  alerts: () => alertHistory(),
 };
 window.__rope = debugHandle;
 applyFontScale();

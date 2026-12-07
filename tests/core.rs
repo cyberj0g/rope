@@ -586,7 +586,12 @@ async fn reasoning_effort_is_validated_saved_and_restored_on_resume() {
     // The web sheet shows the model's own efforts; an effort outside them is
     // rejected without touching the session's state.
     assert_eq!(
-        core.subscribe(&a).await.unwrap().snapshot.state.reasoning_effort,
+        core.subscribe(&a)
+            .await
+            .unwrap()
+            .snapshot
+            .state
+            .reasoning_effort,
         Some(saved_default)
     );
     assert_eq!(
@@ -603,7 +608,12 @@ async fn reasoning_effort_is_validated_saved_and_restored_on_resume() {
         "invalid_settings"
     );
     assert_eq!(
-        core.subscribe(&a).await.unwrap().snapshot.state.reasoning_effort,
+        core.subscribe(&a)
+            .await
+            .unwrap()
+            .snapshot
+            .state
+            .reasoning_effort,
         Some(saved_default)
     );
     core.command(
@@ -622,7 +632,10 @@ async fn reasoning_effort_is_validated_saved_and_restored_on_resume() {
         &std::fs::read(harness.storage.path().join("a/session.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(meta.settings.as_ref().unwrap().reasoning_effort, Some(chosen));
+    assert_eq!(
+        meta.settings.as_ref().unwrap().reasoning_effort,
+        Some(chosen)
+    );
     core.shutdown().await.unwrap();
     // A fresh core resuming the same session restores the saved effort.
     let (sender, _requests) = tokio::sync::mpsc::unbounded_channel();
@@ -636,7 +649,13 @@ async fn reasoning_effort_is_validated_saved_and_restored_on_resume() {
     .unwrap();
     let a = resumed.open(Some("a".into())).await.unwrap();
     assert_eq!(
-        resumed.subscribe(&a).await.unwrap().snapshot.state.reasoning_effort,
+        resumed
+            .subscribe(&a)
+            .await
+            .unwrap()
+            .snapshot
+            .state
+            .reasoning_effort,
         Some(chosen)
     );
     resumed.shutdown().await.unwrap();

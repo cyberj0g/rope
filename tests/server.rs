@@ -166,6 +166,21 @@ async fn web_page_and_module_imports_are_served_without_authentication() {
     for vendor in ["markdown-it.mjs", "purify.mjs"] {
         assert!(visited.contains(&base.join(&format!("assets/js/vendor/{vendor}")).unwrap()));
     }
+    // Root-level assets: a service worker only controls the path prefix it is
+    // served from, and the manifest is what makes a phone offer to install the
+    // page (which is how iPhone Safari gets notifications at all).
+    for (path, content_type) in [
+        ("sw.js", "text/javascript; charset=utf-8"),
+        ("manifest.webmanifest", "application/manifest+json"),
+        ("apple-touch-icon.png", "image/png"),
+        ("icon-192.png", "image/png"),
+        ("icon-512.png", "image/png"),
+    ] {
+        let response = client.get(base.join(path).unwrap()).send().await.unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        assert_eq!(response.headers()["content-type"], content_type, "{path}");
+        assert!(!response.bytes().await.unwrap().is_empty(), "{path}");
+    }
     let response = client
         .get(base.join("assets/missing.js").unwrap())
         .send()

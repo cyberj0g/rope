@@ -346,6 +346,7 @@ impl Core {
         let bound_root = self.inner.project_root.clone();
         let pump = tokio::spawn(async move {
             let mut ready = Some(ready);
+            let mut request_id = None;
             while let Some(mut event) = events.recv().await {
                 if let Event::Barrier(reply) = &event {
                     if let Some(reply) = reply.lock().unwrap().take() {
@@ -374,6 +375,22 @@ impl Core {
                         Ok(stored) => *image = stored,
                         Err(error) => event = Event::Notice(format!("store tool image: {error:#}")),
                     }
+                }
+                if let Event::RawRequest(id) = &event {
+                    request_id = id.clone();
+                }
+                if matches!(event, Event::OperationStarted { .. }) {
+                    request_id = None;
+                }
+                if let Err(error) = crate::logging::persist_error(
+                    &image_directory,
+                    &pump_id,
+                    &event,
+                    request_id.as_deref(),
+                )
+                .await
+                {
+                    crate::logging::write("ERROR", &pump_id, format!("write error log: {error:#}"));
                 }
                 let catalog_event = matches!(
                     event,

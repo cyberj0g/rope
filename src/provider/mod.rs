@@ -46,6 +46,10 @@ pub trait Provider: Send + Sync + 'static {
         Ok(None)
     }
 
+    fn request_url(&self, _request: &CompletionRequest) -> Option<String> {
+        None
+    }
+
     async fn record_request(&self, _request: &CompletionRequest) -> Result<Option<String>> {
         Ok(None)
     }

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "vendor": "node vendor.mjs",
-    "test": "node --test security.test.mjs"
+    "icons": "node icons.mjs",
+    "test": "node --test *.test.mjs"
   },
   "devDependencies": {
     "dompurify": "3.4.17",

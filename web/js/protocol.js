@@ -91,7 +91,9 @@ function receive(message) {
       events.dispatchEvent(new Event("project")); break;
     case "snapshot": {
       const snap = message.snapshot;
+      const previous = S.sessions.get(snap.session_id)?.state;
       S.sessions.set(snap.session_id, snap);
+      events.dispatchEvent(new CustomEvent("session", { detail: { snap, previous } }));
       if (snap.session_id === S.selected) events.dispatchEvent(new Event("render"));
       break;
     }
@@ -103,6 +105,7 @@ function receive(message) {
         request({ type: "subscribe", session_id: update.session_id }, () => {});
         break;
       }
+      const previous = snap.state;
       for (const change of update.changes) {
         if (change.type === "insert") {
           const index = change.before ? snap.blocks.findIndex(b => b.id === change.before) : -1;
@@ -120,6 +123,7 @@ function receive(message) {
         else if (change.type === "project") snap.project = change.project;
       }
       snap.seq = update.seq;
+      events.dispatchEvent(new CustomEvent("session", { detail: { snap, previous } }));
       if (update.session_id === S.selected) events.dispatchEvent(new Event("render"));
       break;
     }

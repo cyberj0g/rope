@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
+<!-- Installable so a phone can notify: iPhone and iPad Safari only allow
+     notifications for a web app added to the Home Screen, and that requires a
+     manifest with a standalone display mode. -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230f1115'/%3E%3Cpath d='M7 12h10M8 8h8M9.5 16h5' stroke='%234f8cff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <title>Rope</title>
 <link rel="stylesheet" href="/assets/styles.css">
@@ -51,7 +59,7 @@
         <button class="chip" id="chipGit" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7M15.6 9.5 8.5 16"/></svg><b id="chipGitText">Git</b></button>
         <button class="chip" id="chipModel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg><b id="chipModelText">model</b></button>
         <button class="chip" id="chipAgent"><b id="chipAgentText">Assistant</b></button>
-        <button class="iconbtn" id="tbFont" aria-label="Text size"><span class="aa">Aa</span></button>
+        <button class="iconbtn" id="tbFont" aria-label="Text size and alerts" title="Text size and alerts"><span class="aa">Aa</span></button>
         <button class="iconbtn" id="tbSearch" aria-label="Search chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
       </div>
 

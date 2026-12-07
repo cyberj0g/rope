@@ -762,9 +762,14 @@ impl Projection {
                 state_changed = false;
             }
             Event::SteersDelivered(count) => self.delivered(*count, &mut changes),
-            Event::Retrying { seconds } => {
+            Event::Retrying {
+                seconds,
+                attempt,
+                error,
+            } => {
                 self.snapshot.state.phase = "retrying".into();
-                self.snapshot.state.notice = Some(format!("retrying in {seconds}s"));
+                self.snapshot.state.notice =
+                    Some(format!("retrying in {seconds}s (retry {attempt}): {error}"));
             }
             Event::CompactionStarted => {
                 self.snapshot.state.phase = "compacting".into();

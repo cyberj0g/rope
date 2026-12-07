@@ -104,6 +104,18 @@ struct ApiModel {
 
 #[async_trait]
 impl Provider for OpenAiProvider {
+    fn request_url(&self, request: &CompletionRequest) -> Option<String> {
+        let endpoint = self.endpoints.get(&request.provider)?;
+        let path = match endpoint.api {
+            ProviderApi::Responses => "responses",
+            ProviderApi::ChatCompletions => "chat/completions",
+        };
+        Some(format!(
+            "{}/{path}",
+            endpoint.base_url.trim_end_matches('/')
+        ))
+    }
+
     fn request_body(&self, request: CompletionRequest) -> Result<Option<serde_json::Value>> {
         let endpoint = self
             .endpoints

@@ -1,24 +1,6 @@
 import { $, esc, fmt, relTime, toast, prettyArgs } from "./helpers.js";
-import { S, prefs, draft } from "./state.js";
+import { S, draft } from "./state.js";
 import { request, command, select, catalogView, deleteSession, CATALOG_PAGE } from "./protocol.js";
-
-function beep() {
-  if (!prefs.sound) return;
-  try {
-    beep.ctx = beep.ctx || new AudioContext();
-    if (beep.ctx.state === "suspended") beep.ctx.resume();
-    const t = beep.ctx.currentTime;
-    for (const [f, at, dur] of [[880, 0, .09], [1318, .11, .16]]) {
-      const o = beep.ctx.createOscillator(), g = beep.ctx.createGain();
-      o.frequency.value = f; o.type = "sine";
-      g.gain.setValueAtTime(.001, t + at);
-      g.gain.exponentialRampToValueAtTime(.12, t + at + .015);
-      g.gain.exponentialRampToValueAtTime(.001, t + at + dur);
-      o.connect(g).connect(beep.ctx.destination);
-      o.start(t + at); o.stop(t + at + dur + .05);
-    }
-  } catch {}
-}
 
 function setPhase(phase, text) {
   const el = $("tbPhase");
@@ -130,11 +112,6 @@ function renderStatus() {
   document.body.dataset.snapshot = "1";
   document.body.dataset.phase = st.phase;
   document.body.dataset.turn = st.turn_id || "";
-  const prevPhase = snap._lastPhase || st.phase;
-  if (prevPhase !== st.phase) {
-    if ((st.phase === "idle" && !st.compacting) || st.phase === "error") beep();
-    snap._lastPhase = st.phase;
-  }
   setPhase(st.phase, st.notice || st.error || PHASE_TEXT[st.phase] || st.phase);
   $("tbName").textContent = st.title || S.selected || "Rope";
   // status strip: the active model plus its current reasoning effort

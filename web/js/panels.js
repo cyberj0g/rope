@@ -1,6 +1,7 @@
 import { $, esc, fmt, toast } from "./helpers.js";
 import { S, prefs, savePrefs } from "./state.js";
 import { request, command } from "./protocol.js";
+import { alertRows } from "./notify.js";
 
 let sheetOpen = null;
 
@@ -84,8 +85,9 @@ function openAgentPicker() {
 }
 $("chipAgent").onclick = openAgentPicker;
 
-// Text size: a viewer-side zoom over the conversation (and the composer's
-// font), kept in the browser's local prefs like the other view toggles.
+// Viewer settings: a conversation zoom plus the alerts that tell the user a
+// turn ended while this page was not in the foreground. Both are browser-side
+// prefs, kept in localStorage like the other view toggles.
 const FONT_STEPS = [
   [0.9, "Small"],
   [1, "Normal"],
@@ -97,7 +99,16 @@ function applyFontScale() {
   document.documentElement.style.setProperty("--fs", String(prefs.fontScale));
 }
 function openFontSheet() {
-  openSheet("Text size", body => {
+  openSheet("Text size & alerts", body => {
+    const heading = text => {
+      const note = document.createElement("div");
+      note.className = "sheet-note";
+      note.textContent = text;
+      body.appendChild(note);
+    };
+    heading("Text size");
+    const fonts = document.createElement("div");
+    fonts.id = "fontRows";
     for (const [value, label] of FONT_STEPS) {
       const row = document.createElement("div");
       row.className = "srow";
@@ -108,11 +119,17 @@ function openFontSheet() {
         applyFontScale();
         openFontSheet(); // repaint the "current" badge
       };
-      body.appendChild(row);
+      fonts.appendChild(row);
     }
+    body.appendChild(fonts);
+    heading("When a turn ends");
+    const alerts = document.createElement("div");
+    alerts.id = "alertRows";
+    body.appendChild(alerts);
+    alertRows(alerts, openFontSheet);
     const note = document.createElement("div");
     note.className = "sheet-note";
-    note.textContent = "Saved in this browser. Also available as /font small · normal · large · xl · huge.";
+    note.textContent = "Saved in this browser. Also /font small · normal · large · xl · huge, /sound, and /notify.";
     body.appendChild(note);
   });
 }

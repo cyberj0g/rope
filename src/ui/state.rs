@@ -1603,10 +1603,16 @@ impl UiState {
                 }
                 self.generated_bytes = 0;
             }
-            Event::Retrying { seconds } => {
+            Event::Retrying {
+                seconds,
+                attempt,
+                error,
+            } => {
                 self.connecting = true;
                 self.waiting = false;
-                self.notice = Some(format!("retrying in {seconds}s · Esc to cancel"));
+                self.notice = Some(format!(
+                    "retrying in {seconds}s (retry {attempt}): {error} · Esc to cancel"
+                ));
             }
             Event::CompactionStarted => {
                 self.notice = Some("compacting context".into());
@@ -2444,10 +2450,14 @@ mod tests {
     fn retry_status_is_visible_until_response_headers_arrive() {
         let mut state = UiState::new();
         state.apply(Event::GenerationStarted);
-        state.apply(Event::Retrying { seconds: 5 });
+        state.apply(Event::Retrying {
+            seconds: 5,
+            attempt: 1,
+            error: "connection closed".into(),
+        });
         assert_eq!(
             state.notice.as_deref(),
-            Some("retrying in 5s · Esc to cancel")
+            Some("retrying in 5s (retry 1): connection closed · Esc to cancel")
         );
         assert!(state.connecting);
 

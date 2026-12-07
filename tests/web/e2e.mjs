@@ -222,8 +222,8 @@ page.on("console", m => {
 // The driver's default evaluate world cannot see the page script's globals,
 // so main-world access (window.__rope and friends) goes through CDP.
 const cdp = await context.newCDPSession(page);
-async function mainEval(expr, arg = undefined) {
-  const r = await cdp.send("Runtime.evaluate", {
+async function mainEvalOn(session, expr, arg = undefined) {
+  const r = await session.send("Runtime.evaluate", {
     expression: `((__a) => { return (${expr}); })(${JSON.stringify(arg)})`,
     returnByValue: true,
     awaitPromise: true,
@@ -233,6 +233,7 @@ async function mainEval(expr, arg = undefined) {
   }
   return r.result.value;
 }
+async function mainEval(expr, arg = undefined) { return mainEvalOn(cdp, expr, arg); }
 async function waitForMain(expr, what, timeout = 30000, arg) {
   const deadline = Date.now() + timeout;
   for (;;) {
@@ -989,12 +990,22 @@ try {
       chipMaxRight: chips.length ? Math.max(...chips) : 0,
       titleWidth: title.width,
       stripRight: document.getElementById("strip").getBoundingClientRect().right,
+      gaugeW: document.getElementById("ctxBar").getBoundingClientRect().width,
+      gaugeFill: (() => {
+        const r = document.getElementById("ctxFill").getBoundingClientRect();
+        return { w: r.width, h: r.height };
+      })(),
     };
   });
   if (layout.overflow > 1) fail(`page overflows horizontally at 320px by ${layout.overflow}px`);
   if (layout.chipMaxRight > layout.clientW + 1) fail(`topbar chips reach x=${layout.chipMaxRight.toFixed(0)} at 320px`);
   if (layout.titleWidth < 80) fail(`session title squeezed to ${layout.titleWidth.toFixed(0)}px at 320px`);
   if (layout.stripRight > layout.clientW + 1) fail(`status strip reaches x=${layout.stripRight.toFixed(0)} at 320px`);
+  // The context gauge is a flex item in a single-line strip: it must keep a
+  // readable track, and its fill must be a box that actually paints.
+  if (layout.gaugeW < 32) fail(`context gauge squeezed to ${layout.gaugeW.toFixed(0)}px at 320px`);
+  if (layout.gaugeFill.h < 4) fail(`context gauge fill is ${layout.gaugeFill.h.toFixed(1)}px tall at 320px`);
+  if (layout.gaugeFill.w <= 0) fail("context gauge shows no fill at 320px although the conversation has tokens");
   const stripLayout = await spage.evaluate(() => {
     const strip = document.getElementById("strip");
     return { height: strip.getBoundingClientRect().height, modelHidden: getComputedStyle(document.getElementById("stripModel")).display === "none", hintHidden: document.getElementById("compHint").hidden };
@@ -1255,18 +1266,36 @@ try {
   await sendPrompt(page, "Stick check one");
   await page.fill("#input", "Stick check two");
   await page.keyboard.press("Enter");
-  // Wait until the second (long scripted) reply makes the chat scrollable.
+  // Wait until the reply makes the chat scrollable by more than the jump
+  // arrow's own threshold, so "scrolled back" is observable.
   await waitFor(page, () => {
     const c = document.getElementById("chat");
-    return c.scrollHeight - c.clientHeight > 200;
+    return c.scrollHeight - c.clientHeight > 150;
   }, "stick check chat scrollable", 20000);
-  // Scroll away mid-generation: the stream must not drag the reader back.
-  await page.evaluate(() => {
+  // Scroll away mid-generation: the stream must not drag the reader back. The
+  // scripted reply handed to this turn is long once the scripted conversation
+  // is spent and short before that, so the tolerances follow the scrollable
+  // range. A scroll that arrives while the renderer has just pinned the bottom
+  // is deliberately ignored (it was not the reader's own), so a reader who
+  // keeps scrolling gets through: the check re-scrolls until the app agrees.
+  const range = await page.evaluate(() => {
     const c = document.getElementById("chat");
-    c.scrollTop = c.scrollHeight - c.clientHeight - 300;
+    const away = c.scrollHeight - c.clientHeight;
+    c.scrollTop = 0;
     c.dispatchEvent(new Event("scroll"));
+    return away;
   });
-  await page.waitForTimeout(1000); // more deltas arrive and re-render meanwhile
+  const hold = Math.max(30, Math.round(range * 0.3));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.waitForTimeout(300);
+    const away = await page.evaluate(() => {
+      const c = document.getElementById("chat");
+      const gap = c.scrollHeight - c.scrollTop - c.clientHeight;
+      if (gap < 40) { c.scrollTop = 0; c.dispatchEvent(new Event("scroll")); }
+      return gap;
+    });
+    if (away > hold) break;
+  }
   const mid = await page.evaluate(() => ({
     generating: document.getElementById("tbPhase").classList.contains("generating"),
     jumpOn: document.getElementById("jump").classList.contains("on"),
@@ -1274,10 +1303,10 @@ try {
   }));
   if (!mid.generating) fail("stick check turn finished before the mid-generation check ran");
   if (!mid.jumpOn) fail("floating jump arrow is not shown after scrolling back");
-  if (mid.gap < 150) fail(`the live stream dragged the reader back mid-turn (gap=${mid.gap})`);
+  if (mid.gap < hold) fail(`the live stream dragged the reader back mid-turn (gap=${mid.gap}, wanted at least ${hold} of ${range})`);
   await waitFor(page, idleProbe, "stick check turn settled", 45000);
   const held = await page.evaluate(() => document.getElementById("chat").scrollHeight - document.getElementById("chat").scrollTop - document.getElementById("chat").clientHeight);
-  if (held < 150) fail(`the completed turn pulled the view back to the bottom (gap=${held})`);
+  if (held < hold) fail(`the completed turn pulled the view back to the bottom (gap=${held}, wanted at least ${hold} of ${range})`);
   await page.click("#jump");
   await page.waitForTimeout(400);
   const back = await page.evaluate(() => ({
@@ -1296,8 +1325,8 @@ try {
 
   console.log("32. text size control (Aa sheet + /font, persisted)");
   await page.click("#tbFont");
-  await waitFor(page, () => document.getElementById("sheetTitle").textContent === "Text size", "text size sheet");
-  if (await page.evaluate(() => document.querySelectorAll("#sheetBody .srow").length) !== 5) fail("text size sheet does not list five sizes");
+  await waitFor(page, () => document.getElementById("sheetTitle").textContent === "Text size & alerts", "viewer sheet");
+  if (await page.evaluate(() => document.querySelectorAll("#fontRows .srow").length) !== 5) fail("text size sheet does not list five sizes");
   await page.evaluate(() => [...document.querySelectorAll("#sheetBody .srow")].find(r => r.textContent.includes("Extra large"))?.click());
   await waitForMain(`getComputedStyle(document.documentElement).getPropertyValue("--fs").trim() === "1.4"`, "--fs set by the sheet");
   const zoom = await page.evaluate(() => getComputedStyle(document.getElementById("chatInner")).zoom);
@@ -1314,6 +1343,184 @@ try {
   await waitForMain(`window.__rope.prefs.fontScale === 1`, "text size reset to normal");
   await shot(page, "26-font.png");
   ok("Aa sheet and /font scale the conversation live and persist across reload");
+
+  console.log("33. context gauge paints and tracks its track");
+  const gauge = await page.evaluate(() => {
+    const fill = document.getElementById("ctxFill");
+    const track = document.getElementById("ctxBar");
+    const live = { fill: fill.getBoundingClientRect(), track: track.getBoundingClientRect() };
+    // Deterministic ends of the range, without the width transition in the way.
+    fill.style.transition = "none";
+    fill.style.width = "100%";
+    const full = fill.getBoundingClientRect();
+    fill.style.width = "0%";
+    const empty = fill.getBoundingClientRect();
+    fill.style.transition = "";
+    return {
+      liveFill: { w: live.fill.width, h: live.fill.height },
+      track: { w: live.track.width, h: live.track.height },
+      full: full.width,
+      empty: empty.width,
+      text: document.getElementById("ctxText").textContent,
+    };
+  });
+  if (gauge.track.h < 4) fail(`context gauge track is ${gauge.track.h.toFixed(1)}px tall`);
+  if (gauge.liveFill.h < 4) fail(`context gauge fill is ${gauge.liveFill.h.toFixed(1)}px tall (an inline box ignores height)`);
+  if (gauge.liveFill.w <= 0) fail(`context gauge shows no fill although the strip reads "${gauge.text}"`);
+  if (Math.abs(gauge.full - gauge.track.w) > 1) fail(`100% fill is ${gauge.full.toFixed(1)}px inside a ${gauge.track.w.toFixed(1)}px track`);
+  if (gauge.empty > 1) fail(`0% fill is still ${gauge.empty.toFixed(1)}px wide`);
+  // Review screenshot with the fill mid-range, so the strip is legible.
+  await page.evaluate(() => {
+    const fill = document.getElementById("ctxFill");
+    fill.style.transition = "none";
+    fill.style.width = "55%";
+  });
+  await shot(page, "27-gauge.png");
+  await mainEval(`(() => {
+    const fill = document.getElementById("ctxFill");
+    fill.style.transition = "";
+    fill.style.width = "";
+    window.__rope.renderAll();
+  })()`);
+  ok("context gauge paints a box, follows the conversation, and never overflows its track");
+
+  console.log("34. turn-end alerts: notification, tab mark, alerts sheet");
+  // A turn-end alert needs a permission (granted for this context) and a page
+  // that is not in the foreground. Every headless tab reports itself visible,
+  // so the away signal is installed in the page's own JS world — the one the
+  // page script runs in, reached through CDP.
+  const alertCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    permissions: ["notifications"],
+  });
+  const apage = await alertCtx.newPage();
+  const acdp = await alertCtx.newCDPSession(apage);
+  apage.on("pageerror", e => pageErrors.push("alerts: " + String(e)));
+  await apage.goto(server.url, { waitUntil: "domcontentloaded" });
+  if (await apage.evaluate(() => document.getElementById("auth").style.display !== "none")) {
+    await apage.fill("#authToken", "e2e-token");
+    await apage.click("#authGo");
+  }
+  await waitFor(apage, () => document.getElementById("app").classList.contains("on"), "alerts page connected", 20000);
+  await apage.click("#tbMenu");
+  await waitFor(apage, () => document.getElementById("app").classList.contains("side-open"), "alerts sidebar open");
+  await apage.click("#newChat");
+  await waitFor(apage, () => document.body.dataset.snapshot === "1", "alerts page attached to a conversation", 20000);
+  const setAway = on => mainEvalOn(acdp, `(() => {
+    if (!window.__awayInstalled) {
+      window.__awayInstalled = true;
+      const focused = document.hasFocus.bind(document);
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => window.__hidden === true });
+      document.hasFocus = () => window.__focused !== false && focused();
+    }
+    window.__hidden = ${on};
+    window.__focused = ${!on};
+    document.dispatchEvent(new Event("visibilitychange"));
+    return { hidden: document.hidden, focus: document.hasFocus() };
+  })()`);
+  // In the foreground the page shows its own phase line and chime, so it must
+  // not raise a system alert.
+  await sendPrompt(apage, "Turn while the page is in the foreground");
+  if (await mainEvalOn(acdp, "window.__rope.alerts().length") !== 0) fail("a foreground page raised a turn-end alert");
+  if (await setAway(true) && (await mainEvalOn(acdp, "document.hidden")) !== true) fail("away signal not applied");
+  await sendPrompt(apage, "Turn while the page is hidden");
+  let raised = [];
+  for (let i = 0; i < 40; i++) {
+    raised = await mainEvalOn(acdp, "window.__rope.alerts()");
+    if (raised.length && raised[0].channel !== "tab") break;
+    await new Promise(r => setTimeout(r, 250));
+  }
+  const marks = await apage.evaluate(() => ({
+    title: document.title,
+    badge: document.querySelector("link[rel='icon']").href.includes("circle"),
+  }));
+  if (raised.length !== 1) fail(`hidden turn raised ${raised.length} alerts, expected 1`);
+  if (raised[0]?.kind !== "done") fail(`alert kind is "${raised[0]?.kind}", expected "done"`);
+  if (raised[0]?.channel === "tab") fail("a browser that allows notifications fell back to the tab mark");
+  const delivered = await mainEvalOn(acdp, `(async () => {
+    const worker = await navigator.serviceWorker.ready;
+    return (await worker.getNotifications()).map(n => ({ title: n.title, body: n.body, session: n.data?.session }));
+  })()`);
+  if (!delivered.some(n => n.session === raised[0]?.session && n.body === raised[0]?.body)) {
+    fail("the browser did not receive the turn-end notification");
+  }
+  if (!raised[0]?.body) fail("the alert carries no preview of the finished turn");
+  if (!raised[0]?.title) fail("the alert does not name the conversation");
+  if (marks.title !== "(1) Rope") fail(`tab title is "${marks.title}" while a conversation waits`);
+  if (!marks.badge) fail("favicon badge missing while a conversation waits");
+  await shot(apage, "28-alerts-tab.png");
+  // Coming back to the page clears the mark.
+  await setAway(false);
+  await waitFor(apage, () => document.title === "Rope", "tab mark clears when the page comes back", 10000);
+  // The sheet states what this browser can actually do, and its switch works.
+  await apage.click("#tbFont");
+  await waitFor(apage, () => document.getElementById("sheetTitle").textContent === "Text size & alerts", "alerts rows in the viewer sheet");
+  if (await apage.evaluate(() => document.querySelectorAll("#alertRows .srow").length) !== 2) fail("viewer sheet does not offer a sound and a notification row");
+  if (!/notifications here: allowed/.test(await apage.evaluate(() => document.getElementById("alertRows").textContent))) {
+    fail("viewer sheet does not report this browser's notification state");
+  }
+  await shot(apage, "29-alerts-sheet.png");
+  await apage.evaluate(() => [...document.querySelectorAll("#alertRows .srow")]
+    .find(r => r.textContent.includes("Turn-end notification")).click());
+  await waitFor(apage, () => [...document.querySelectorAll("#alertRows .srow")]
+    .some(r => r.textContent.includes("Turn-end notification") && r.textContent.trim().endsWith("off")), "notification row switched off");
+  await apage.evaluate(() => {
+    document.getElementById("sheetX").click();
+    document.title = "Rope";
+  });
+  await setAway(true);
+  await sendPrompt(apage, "Turn with alerts switched off");
+  await new Promise(r => setTimeout(r, 1500));
+  if (await mainEvalOn(acdp, "window.__rope.alerts().length") !== 1) fail("notifications off still raised another alert");
+  if (await apage.evaluate(() => document.title) !== "Rope") fail("notifications off still marked the tab");
+  await alertCtx.close();
+  ok("finished turns alert a backgrounded page with a notification and a tab mark, and can be turned off");
+
+  console.log("35. soft keyboard: the frame follows the visible viewport, both bars stay on screen");
+  // Mobile browsers shrink the *visual* viewport for a keyboard and then pan a
+  // too-tall page to reveal the field — which is how the top bars disappear.
+  // Chrome keeps window.innerHeight through that; Firefox shrinks it as well,
+  // so driving visualViewport covers both. The viewport object is a per-world
+  // binding, so the fake keyboard has to be installed in the page's own world.
+  const kb = await mainEval(`(() => {
+    const vv = window.visualViewport;
+    const seen = { innerHeight: window.innerHeight, vvHeight: vv.height };
+    const visible = 420;
+    Object.defineProperty(vv, "height", { configurable: true, get: () => visible });
+    document.getElementById("input").focus();
+    document.getElementById("searchbar").classList.add("on");
+    vv.dispatchEvent(new Event("resize"));
+    const box = id => document.getElementById(id).getBoundingClientRect();
+    return {
+      seen,
+      visible,
+      frame: box("app").height,
+      topTop: box("topbar").top,
+      topBottom: box("topbar").bottom,
+      searchTop: box("searchbar").top,
+      searchBottom: box("searchbar").bottom,
+      composerBottom: box("composer").bottom,
+      chatHeight: box("chat").height,
+      kbd: document.body.classList.contains("kbd"),
+      stripShown: getComputedStyle(document.getElementById("strip")).display !== "none",
+      docScroll: document.documentElement.scrollHeight - window.innerHeight,
+      bodyScroll: document.body.scrollHeight - window.innerHeight,
+    };
+  })()`);
+  if (Math.abs(kb.frame - kb.visible) > 1) fail(`frame is ${kb.frame.toFixed(0)}px tall with ${kb.visible}px visible`);
+  if (kb.topTop < -0.5) fail(`top bar is ${(-kb.topTop).toFixed(0)}px above the screen with the keyboard up`);
+  if (kb.topBottom > kb.visible) fail(`top bar bottom at ${kb.topBottom.toFixed(0)} is below the ${kb.visible}px visible viewport`);
+  if (kb.searchTop < kb.topBottom - 1 || kb.searchBottom > kb.visible) fail(`search row at ${kb.searchTop.toFixed(0)}…${kb.searchBottom.toFixed(0)} is not on screen under the top bar`);
+  if (Math.abs(kb.composerBottom - kb.visible) > 1) fail(`composer bottom is at ${kb.composerBottom.toFixed(0)}, expected the ${kb.visible}px visible edge`);
+  if (kb.chatHeight <= 0) fail("chat area collapsed entirely with the keyboard up");
+  if (!kb.kbd) fail("keyboard-up state not detected");
+  if (kb.stripShown) fail("status strip still takes a composer line while the keyboard is up");
+  if (kb.docScroll > 0 || kb.bodyScroll > 0) fail(`the page itself scrolls by ${Math.max(kb.docScroll, kb.bodyScroll)}px, so a pan can move the bars away`);
+  await shot(page, "30-keyboard.png");
+  ok("keyboard-height viewport keeps the top bar, the search row, and the composer on screen");
 
   if (pageErrors.length) {
     fail("page errors: " + pageErrors.slice(0, 3).join(" | "));

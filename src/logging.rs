@@ -31,6 +31,43 @@ pub(crate) fn event(event: &Event, snapshot: &Snapshot) {
     }
 }
 
+pub(crate) async fn persist_error(
+    directory: &std::path::Path,
+    session_id: &str,
+    event: &Event,
+    request: Option<&str>,
+) -> anyhow::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut entry = match event {
+        Event::Retrying {
+            seconds,
+            attempt,
+            error,
+        } => serde_json::json!({
+            "type": "retry", "error": error, "retry": attempt, "delay_seconds": seconds,
+        }),
+        Event::Error(error) => serde_json::json!({"type": "error", "error": error}),
+        _ => return Ok(()),
+    };
+    entry["timestamp"] = chrono::Utc::now().to_rfc3339().into();
+    entry["session_id"] = session_id.into();
+    entry["request_id"] = request.into();
+    if let Some(id) = request {
+        entry["request_body"] = format!("requests/{id}.body.json").into();
+        entry["replay_script"] = format!("requests/{id}.replay.sh").into();
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(directory.join("errors.jsonl")).await?;
+    let mut line = serde_json::to_vec(&entry)?;
+    line.push(b'\n');
+    file.write_all(&line).await?;
+    Ok(())
+}
+
 fn event_message(event: &Event, snapshot: &Snapshot) -> Option<(&'static str, String)> {
     let message = match event {
         Event::OperationStarted { id, compacting } => format!(
@@ -80,10 +117,14 @@ fn event_message(event: &Event, snapshot: &Snapshot) -> Option<(&'static str, St
         Event::ApprovalResolved { tool, decision, .. } => {
             format!("approval for {tool}: {decision:?}")
         }
-        Event::Retrying { seconds } => {
+        Event::Retrying {
+            seconds,
+            attempt,
+            error,
+        } => {
             return Some((
                 "WARN",
-                format!("model request failed; retrying in {seconds}s"),
+                format!("model request failed (retry {attempt}); retrying in {seconds}s: {error}"),
             ));
         }
         Event::CompactionStarted => "compacting context".into(),
@@ -104,6 +145,57 @@ fn event_message(event: &Event, snapshot: &Snapshot) -> Option<(&'static str, St
 mod tests {
     use super::*;
     use crate::{core::state::Projection, runtime::ToolCall};
+
+    #[tokio::test]
+    async fn persists_retries_and_errors_with_replay_references() {
+        let directory = tempfile::tempdir().unwrap();
+        for event in [
+            Event::Retrying {
+                seconds: 2,
+                attempt: 1,
+                error: "connection reset by peer".into(),
+            },
+            Event::Error("request failed".into()),
+            Event::TextDelta("not logged".into()),
+        ] {
+            persist_error(directory.path(), "session", &event, Some("request-1"))
+                .await
+                .unwrap();
+        }
+        let log = tokio::fs::read_to_string(directory.path().join("errors.jsonl"))
+            .await
+            .unwrap();
+        let entries: Vec<serde_json::Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["error"], "connection reset by peer");
+        assert_eq!(entries[0]["retry"], 1);
+        assert_eq!(entries[0]["delay_seconds"], 2);
+        assert_eq!(entries[0]["session_id"], "session");
+        assert_eq!(entries[0]["request_body"], "requests/request-1.body.json");
+        assert_eq!(entries[0]["replay_script"], "requests/request-1.replay.sh");
+        assert!(entries[0]["timestamp"].is_string());
+        assert_eq!(entries[1]["type"], "error");
+        assert_eq!(entries[1]["error"], "request failed");
+    }
+
+    #[test]
+    fn retry_logs_include_the_error_chain_and_attempt() {
+        let projection = Projection::new("logs".into());
+        let event = Event::Retrying {
+            seconds: 5,
+            attempt: 2,
+            error: "send completion request: connection closed".into(),
+        };
+        let (level, message) = event_message(&event, &projection.snapshot).unwrap();
+        assert_eq!(level, "WARN");
+        assert_eq!(
+            message,
+            "model request failed (retry 2); retrying in 5s: send completion request: connection closed"
+        );
+    }
 
     #[test]
     fn tool_lifecycle_logs_status_without_arguments_or_output() {

@@ -1,4 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -24,10 +27,26 @@ impl Provider for RecordingProvider {
         let Some(mut body) = self.inner.request_body(request.clone())? else {
             return Ok(None);
         };
-        truncate_binary(&mut body, "");
         let id = uuid::Uuid::new_v4().to_string();
         let directory = self.directory.join("requests");
         tokio::fs::create_dir_all(&directory).await?;
+        write_private(
+            &directory.join(format!("{id}.body.json")),
+            &serde_json::to_vec(&body)?,
+        )
+        .await?;
+        if let Some(url) = self.inner.request_url(request) {
+            let url = url.replace('\'', "'\"'\"'");
+            let script = format!(
+                "#!/bin/sh\nset -eu\ncd -- \"$(dirname -- \"$0\")\"\ncurl --no-buffer --show-error --fail-with-body \\\n  -H 'Content-Type: application/json' \\\n  -H \"Authorization: Bearer ${{ROPE_API_KEY:-}}\" \\\n  --data-binary '@{id}.body.json' \\\n  '{url}'\n"
+            );
+            write_private(
+                &directory.join(format!("{id}.replay.sh")),
+                script.as_bytes(),
+            )
+            .await?;
+        }
+        truncate_binary(&mut body, "");
         tokio::fs::write(
             directory.join(format!("{id}.json")),
             serde_json::to_vec(&body)?,
@@ -35,6 +54,18 @@ impl Provider for RecordingProvider {
         .await?;
         Ok(Some(id))
     }
+}
+
+async fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(path).await?;
+    file.write_all(bytes).await?;
+    Ok(())
 }
 
 fn truncate_binary(value: &mut Value, key: &str) {
@@ -156,6 +187,54 @@ mod tests {
             assert!(!serialized.contains("secret.txt"));
             assert!(!serialized.contains("/does/not/exist"));
             assert!(serialized.contains("delivery confirmed"));
+            let replay_body = directory
+                .path()
+                .join("requests")
+                .join(format!("{id}.body.json"));
+            let replay: Value =
+                serde_json::from_slice(&tokio::fs::read(&replay_body).await.unwrap()).unwrap();
+            assert_eq!(replay, expected);
+            let script = tokio::fs::read_to_string(
+                directory
+                    .path()
+                    .join("requests")
+                    .join(format!("{id}.replay.sh")),
+            )
+            .await
+            .unwrap();
+            let route = if api == ProviderApi::Responses {
+                "responses"
+            } else {
+                "chat/completions"
+            };
+            assert!(script.contains(&format!("'/{route}'")));
+            assert!(script.contains(&format!("--data-binary '@{id}.body.json'")));
+            assert!(script.contains("${ROPE_API_KEY:-}"));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    std::fs::metadata(&replay_body)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+                assert!(
+                    std::process::Command::new("sh")
+                        .arg("-n")
+                        .arg(
+                            directory
+                                .path()
+                                .join("requests")
+                                .join(format!("{id}.replay.sh"))
+                        )
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
             let mut sanitized = expected;
             truncate_binary(&mut sanitized, "");
             assert_eq!(body, sanitized);

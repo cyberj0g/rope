@@ -5,6 +5,7 @@ import { updateSendBtn, newSession } from "./status.js";
 import { clearAttachments, uploadAttachment, closeCamera } from "./attachments.js";
 import { openSheet, closeSheet, fillPlanBody, openAgentPicker, openFontSheet, applyFontScale } from "./panels.js";
 import { openSearch, closeSearch } from "./search.js";
+import { setNotify } from "./notify.js";
 import { renderChat } from "./chat.js";
 
 let history = LS.get("rope.history", []);
@@ -137,6 +138,7 @@ const COMMANDS = [
   { c: "/git", d: "Show project git status" },
   { c: "/search", d: "Search this conversation" },
   { c: "/sound", d: "Toggle completion sound (/sound off)" },
+  { c: "/notify", d: "Turn-end system notification (/notify on · off)" },
   { c: "/font", d: "Text size: /font small · normal · large · xl · huge" },
   { c: "/clear", d: "Clear the input" },
   { c: "/help", d: "Show commands" },
@@ -205,6 +207,13 @@ async function runSlash(cmd, rest) {
   else if (cmd === "/thinking") prefs.showThinking = arg === "off" ? false : !prefs.showThinking;
   else if (cmd === "/tools") prefs.showTools = arg === "off" ? false : !prefs.showTools;
   else if (cmd === "/sound") prefs.sound = arg === "off" ? false : !prefs.sound;
+  else if (cmd === "/notify") {
+    if (arg !== "on" && arg !== "off") openFontSheet();
+    else {
+      const state = await setNotify(arg === "on");
+      toast(`notifications: ${arg === "off" ? "off" : state === "granted" ? "on" : "on, see the alerts settings"}`);
+    }
+  }
   else if (cmd === "/font") {
     const sizes = { small: 0.9, normal: 1, medium: 1, large: 1.2, xl: 1.4, xlarge: 1.4, huge: 1.7 };
     if (!arg) openFontSheet();

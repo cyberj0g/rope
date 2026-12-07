@@ -51,11 +51,28 @@ file whose path Rope prints at startup (normally `~/.config/rope/server-token`).
 You can also supply `ROPE_SERVER_TOKEN` or `--token-file PATH`. Open the served
 page over HTTP, rather than opening `web/index.html` directly.
 
+The page installs like an app (Add to Home Screen on phones) and announces
+finished turns when its tab is in the background: a system notification with
+the result, error, or pending approval, plus a sound and a vibration you can
+turn off in the top-bar sheet or with `/notify off`. Browsers that refuse
+notifications on a plain tab (iOS asks for the home-screen install first) get
+the same news as an unread mark on the tab title and icon. The layout follows
+the visual viewport, so opening the on-screen keyboard never pushes the top
+bars off the screen.
+
+System notifications require HTTPS (or localhost) and browser permission,
+enabled from `Aa` → Turn-end notification or `/notify on`. Delivery depends on
+an open, connected page; Rope has no server-side Web Push for closed or
+OS-suspended apps.
+
 The web UI lives in `web/`: `index.html` contains the markup, `styles.css` the
-styles, and `js/` native JavaScript modules for the connection, chat, composer,
-attachments, and panels. Rope embeds these files at compile time and serves
-them at `/` and `/assets/`; rebuild Rope after editing them. No frontend build
-step or runtime asset directory is needed.
+styles, `js/` native JavaScript modules for the connection, chat, composer,
+attachments, panels, viewport layout, and alerts, and `sw.js` plus
+`manifest.webmanifest` and the icons carry the install and notification path.
+Rope embeds these files at compile time and serves them at `/`, `/assets/`,
+and — where a Service Worker or manifest requires root paths — `/sw.js`,
+`/manifest.webmanifest`, and the icons; rebuild Rope after editing them. No
+frontend build step or runtime asset directory is needed.
 
 Use `rope --listen 127.0.0.1:8787` to attach the TUI to that same core. With a
 listener enabled, exiting the TUI leaves the foreground server running; Ctrl-C
@@ -174,3 +191,21 @@ for WebSocket messages, attachments, reconnect behavior, and current limits.
 
 ## Disclaimer
 Rope is a simple harness meant for power users and developers. It has a very basic permission system and no sandbox. Models can leak your data via tools or perform undesired actions on live system. Use it at your own risk.
+
+### Diagnosing provider failures
+
+Each session writes retries and terminal errors to
+`~/.local/share/harness/sessions/SESSION/errors.jsonl`, including UTC timestamps,
+full error chains, retry delays, and the request ID. This works in terminal and
+headless mode. Entries reference an exact `requests/ID.body.json` and a
+`requests/ID.replay.sh` script containing the original endpoint:
+
+```sh
+sh ~/.local/share/harness/sessions/SESSION/requests/ID.replay.sh
+```
+
+Set `ROPE_API_KEY` when the endpoint requires authentication. Replay scripts do
+not store API keys. Exact request bodies retain conversation content, images,
+and opaque reasoning data; the UI inspector still uses a separate truncated copy.
+New request bodies and replay scripts are owner-only on Unix. Copy the body and
+script together to replay from another machine. Replays send a real model request.

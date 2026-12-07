@@ -355,6 +355,8 @@ pub enum Event {
     },
     Retrying {
         seconds: u64,
+        attempt: usize,
+        error: String,
     },
     /// A response stream broke before finishing: the partial reply is
     /// dropped from the transcript before the request starts over, so the
@@ -1436,7 +1438,14 @@ async fn agent<P: Provider + ?Sized>(
                     Err(error) if is_retryable(&error) => {
                         let seconds = retry_delay(attempt);
                         events.send(Event::ResponseDiscarded).await.ok();
-                        events.send(Event::Retrying { seconds }).await.ok();
+                        events
+                            .send(Event::Retrying {
+                                seconds,
+                                attempt: attempt + 1,
+                                error: format!("{error:#}"),
+                            })
+                            .await
+                            .ok();
                         tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
                         attempt += 1;
                         events
@@ -2331,7 +2340,14 @@ async fn stream_with_retry<P: Provider + ?Sized>(
             }
             Err(error) if is_retryable(&error) => {
                 let seconds = retry_delay(attempt);
-                events.send(Event::Retrying { seconds }).await.ok();
+                events
+                    .send(Event::Retrying {
+                        seconds,
+                        attempt: attempt + 1,
+                        error: format!("{error:#}"),
+                    })
+                    .await
+                    .ok();
                 tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
                 attempt += 1;
             }
@@ -3105,7 +3121,7 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event, Event::Retrying { seconds: 2 })),
+                .any(|event| matches!(event, Event::Retrying { seconds: 2, attempt: 1, error } if error == "transport error: connection closed")),
             "the retry keeps the capped backoff notice"
         );
         // The retry asks from scratch: the broken answer is in no message

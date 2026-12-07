@@ -123,7 +123,31 @@ npm exec --prefix web -- playwright install chromium
 npm test --prefix web
 ```
 
+The home-screen icons next to `web/index.html` are generated from the same logo
+SVG by rendering it in a local Chromium; regenerate them only if the logo
+changes (`ROPE_ICON_BROWSER` selects the executable):
+
+```sh
+npm run --prefix web icons
+```
+
 Set `ROPE_E2E_BROWSER` to use an existing Chrome/Chromium executable. These tests
 exercise the real DOM without CSP (to detect sanitizer failures), including
 malicious streaming prefixes, event execution, renderer fidelity, and remote
 image suppression. Rust transport tests verify CSP and embedded module serving.
+
+## Browser end-to-end checks
+
+`tests/web/e2e.mjs` drives a real mobile-sized Chromium against the scripted
+headless server: touch typing and native pickers, camera capture, file
+choosers, search, viewport resizing, the context gauge, the keyboard-height
+viewport, and turn-end alerts (permission, a backgrounded page, the tab mark,
+and the sheet switch). It unpacks its websocket driver from the checked-in
+`browser-runtime/` archive, so it needs no npm install:
+
+```sh
+cargo build --locked --example e2e_server
+node tests/web/e2e.mjs                     # --browser=/path/to/chrome to pick one
+```
+
+Screenshots from every scenario land in `tests/web/shots/` for review.

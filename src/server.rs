@@ -294,6 +294,39 @@ impl Server {
                 get(|| async { axum::response::Html(include_str!("../web/index.html")) }),
             )
             .route("/assets/{*path}", get(web_asset))
+            // The service worker and the manifest must sit at the root: a
+            // worker can only control its own path prefix, and the manifest is
+            // what makes a phone offer to install the page as an app.
+            .route(
+                "/sw.js",
+                get(|| {
+                    static_asset(
+                        include_str!("../web/sw.js").as_bytes(),
+                        "text/javascript; charset=utf-8",
+                    )
+                }),
+            )
+            .route(
+                "/manifest.webmanifest",
+                get(|| {
+                    static_asset(
+                        include_str!("../web/manifest.webmanifest").as_bytes(),
+                        "application/manifest+json",
+                    )
+                }),
+            )
+            .route(
+                "/apple-touch-icon.png",
+                get(|| static_asset(include_bytes!("../web/apple-touch-icon.png"), "image/png")),
+            )
+            .route(
+                "/icon-192.png",
+                get(|| static_asset(include_bytes!("../web/icon-192.png"), "image/png")),
+            )
+            .route(
+                "/icon-512.png",
+                get(|| static_asset(include_bytes!("../web/icon-512.png"), "image/png")),
+            )
             .merge(attachments)
             .layer(DefaultBodyLimit::max(MAX_FILE_BYTES as usize))
             .layer(middleware::from_fn(security_headers))
@@ -345,6 +378,14 @@ async fn security_headers(request: axum::extract::Request, next: Next) -> Respon
     response
 }
 
+async fn static_asset(body: &'static [u8], content_type: &'static str) -> Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, content_type)],
+        Bytes::from(body),
+    )
+        .into_response()
+}
+
 async fn web_asset(Path(path): Path<String>) -> Response {
     let body = match path.as_str() {
         "styles.css" => include_str!("../web/styles.css"),
@@ -355,9 +396,11 @@ async fn web_asset(Path(path): Path<String>) -> Response {
         "js/composer.js" => include_str!("../web/js/composer.js"),
         "js/files.js" => include_str!("../web/js/files.js"),
         "js/helpers.js" => include_str!("../web/js/helpers.js"),
+        "js/layout.js" => include_str!("../web/js/layout.js"),
         "js/markdown.js" => include_str!("../web/js/markdown.js"),
         "js/vendor/markdown-it.mjs" => include_str!("../web/js/vendor/markdown-it.mjs"),
         "js/vendor/purify.mjs" => include_str!("../web/js/vendor/purify.mjs"),
+        "js/notify.js" => include_str!("../web/js/notify.js"),
         "js/panels.js" => include_str!("../web/js/panels.js"),
         "js/protocol.js" => include_str!("../web/js/protocol.js"),
         "js/search.js" => include_str!("../web/js/search.js"),
